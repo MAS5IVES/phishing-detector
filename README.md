@@ -56,6 +56,7 @@ The gain came from adding 30,000 Tranco legitimate domains to training plus the 
 ```
 .
 ├── app.py                      Flask API + live model dashboard
+├── demo_dashboard.py           standalone metrics dashboard, port 5001
 ├── requirements.txt
 ├── pytest.ini
 ├── model/
@@ -142,6 +143,12 @@ python app.py
 ```
 
 Serves on `http://127.0.0.1:5000`.
+
+There's also a standalone metrics dashboard, independent of `app.py`, that recomputes performance figures live from the trained model:
+
+```bash
+python demo_dashboard.py       # http://127.0.0.1:5001
+```
 
 ### 6. Load the extension
 
