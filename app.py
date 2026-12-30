@@ -4,7 +4,6 @@ import joblib
 import pandas as pd
 import sys
 import os
-import tldextract
 from sklearn.model_selection import train_test_split
 from sklearn.metrics import (accuracy_score, precision_score, recall_score,
                              f1_score, confusion_matrix)
@@ -13,6 +12,7 @@ sys.path.append(os.path.join(os.path.dirname(__file__), 'model'))
 from features import extract_features
 from html_analyzer import analyze_html
 from visual_analyzer import analyze_visual
+from whitelist import is_whitelisted
 
 DASHBOARD_HTML = """
 <!DOCTYPE html>
@@ -189,25 +189,7 @@ CORS(app)
 model = joblib.load('model/phishing_model.pkl')
 feature_names = joblib.load('model/feature_names.pkl')
 
-# ── Whitelist ─────────────────────────────────────────────
-WHITELIST = [
-    'google.com', 'youtube.com', 'facebook.com', 'twitter.com',
-    'instagram.com', 'linkedin.com', 'microsoft.com', 'apple.com',
-    'amazon.com', 'wikipedia.org', 'github.com', 'stackoverflow.com',
-    'reddit.com', 'netflix.com', 'spotify.com', 'dropbox.com',
-    'yahoo.com', 'bing.com', 'office.com', 'live.com',
-    'outlook.com', 'gmail.com', 'whatsapp.com', 'tiktok.com',
-    # ── Regional / SEA sites ──
-    'shopee.com.my', 'shopee.sg', 'lazada.com.my', 'lazada.sg',
-    'maybank2u.com.my', 'cimbclicks.com.my', 'publicbank.com.my',
-    'apu.edu.my', 'grab.com', 'foodpanda.com.my',
-    'astro.com.my', 'tnb.com.my', 'pos.com.my'
-]
-
-def is_whitelisted(url):
-    ext = tldextract.extract(url)
-    full_domain = f"{ext.domain}.{ext.suffix}"
-    return full_domain in WHITELIST
+# ── Whitelist lives in model/whitelist.py, shared with evaluate.py ──
 
 # ── Path-impersonation heuristic (strict: 3 signals required) ──
 def path_impersonation_override(features):

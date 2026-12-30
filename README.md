@@ -37,15 +37,33 @@ Evaluated on a held-out 20% stratified split of the combined dataset (134,212 UR
 
 Confusion matrix: TN 108,462 · FP 2,215 · FN 1,797 · TP 21,738
 
-**Before/after comparison** on 100 URLs never used in training (50 legitimate sampled from Tranco ranks 30,001–60,000, 50 phishing from PhishTank):
+### Out-of-distribution performance
 
-| | Before | After |
-|---|---|---|
-| Accuracy | 47.0% | 99.0% |
-| Recall | 94.0% | 98.0% |
-| False positives | 50 | 0 |
+The figures above come from a stratified split of the training distribution. A second evaluation uses URLs from outside it — legitimate domains drawn from Tranco ranks 30,001+ (below the top 30,000 added to training) and phishing URLs from PhishTank. Scored through the same decision path `/predict` uses, on 50 per class:
 
-The gain came from adding 30,000 Tranco legitimate domains to training plus the path-impersonation heuristic. A threshold sweep across 0.05–0.95 confirmed the default 0.50 cutoff is already near-optimal (best F1 0.9319 at 0.50).
+| Metric | Value |
+|---|---|
+| Accuracy | 96.0% (95% CI 90.2–98.4%) |
+| Precision | 100% |
+| Recall | 92.0% |
+| False positives | 0 of 50 legitimate |
+| False negatives | 4 of 50 phishing |
+
+Zero false positives with perfect precision is the result worth noting: the model does not cry wolf on legitimate sites it has never seen. The cost is 4 missed phishing URLs.
+
+Three caveats, all of which `model/evaluate.py` reports directly:
+
+- **The confidence interval is wide** at 100 URLs. Prefer it to the point estimate, and raise `--n` (default 500 per class) for a tighter one.
+- **Three of the 50 legitimate URLs were cleared by the whitelist** without reaching the model. That matches production behaviour, but those true negatives are not the model's work.
+- **Scope.** This measures the URL decision path — whitelist, Random Forest, heuristic floor, 50% threshold. `--mode full` scores the deployed three-component ensemble against a running server, at the cost of needing every target page still live.
+
+### On the baseline comparison
+
+Earlier versions of this project reported a before/after improvement from 47% to 99% accuracy. **That comparison is no longer reproducible and should not be cited.** Every saved baseline model (`phishing_model_OLD.pkl`, `phishing_model_cleaned_only.pkl`) was trained on a feature set that predates a revision of `features.py` — they require `num_ampersands`, `subdomain_count` and `path_depth`, none of which `extract_features()` produces today. `evaluate.py` detects this and skips those models with an explanation rather than reporting a figure that cannot be checked.
+
+Re-running `python model/train_cleaned_only.py` regenerates the Kaggle-only baseline against the current feature set and restores a reproducible comparison. Until that is done, the out-of-distribution figures above stand on their own without a baseline.
+
+A threshold sweep across 0.05–0.95 confirmed the default 0.50 cutoff is already near-optimal (best F1 0.9319 at 0.50), so it was left unchanged.
 
 **Model**: Random Forest, tuned with `RandomizedSearchCV`, `class_weight='balanced'` to handle the ≈2:1 class imbalance.
 
@@ -63,6 +81,7 @@ The gain came from adding 30,000 Tranco legitimate domains to training plus the 
 │   ├── features.py             extract_features() — 38 URL features
 │   ├── html_analyzer.py        analyze_html() — live page scoring
 │   ├── visual_analyzer.py      analyze_visual() — perceptual-hash brand check
+│   ├── whitelist.py            shared domain whitelist, used by app and eval
 │   ├── brand_hashes.pkl        precomputed hashes of 8 brand homepages
 │   ├── preprocess.py           raw dataset cleaning + EDA charts
 │   ├── add_legit_data.py       appends Tranco legitimate domains
@@ -71,7 +90,7 @@ The gain came from adding 30,000 Tranco legitimate domains to training plus the 
 │   ├── train.py                production training path
 │   ├── train_from_features.py  trains from pre-featurized CSVs (faster)
 │   ├── train_cleaned_only.py   baseline without Tranco data
-│   ├── evaluate.py             before/after held-out comparison
+│   ├── evaluate.py             held-out baseline comparison, --mode full
 │   ├── save_metrics.py         writes data/metrics.json
 │   ├── confusion_matrix.py     confusion matrix + heatmap
 │   ├── threshold_optimization.py
