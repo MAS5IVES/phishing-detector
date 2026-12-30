@@ -13,7 +13,7 @@
     "safe_pct": 66.78,
     "malicious_pct": 33.22,
     "imbalance": "2.01 : 1",
-    "num_features": 35
+    "num_features": 38
   },
   "metrics": {
     "accuracy": 97.01,
@@ -28,12 +28,15 @@
     "tp": 21738
   },
   "evaluation": {
-    "old_accuracy": 47.0,
-    "new_accuracy": 99.0,
-    "old_fp": 50,
+    "old_accuracy": 49.7,
+    "new_accuracy": 99.9,
+    "old_fp": 500,
     "new_fp": 0,
-    "old_recall": 94.0,
-    "new_recall": 98.0
+    "old_recall": 99.4,
+    "new_recall": 99.8,
+    "sample_size": 1000,
+    "baseline": "phishing_model_cleaned_only.pkl",
+    "note": "From model/evaluate.py --n 500 on 2026-12-30. Baseline had zero true negatives."
   },
   "model": {
     "algorithm": "Random Forest",

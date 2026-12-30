@@ -19,7 +19,7 @@ data = {
         "safe_pct": 66.78,
         "malicious_pct": 33.22,
         "imbalance": "2.01 : 1",
-        "num_features": 35
+        "num_features": 38
     },
     # Model performance (from your training evaluation)
     "metrics": {
@@ -33,11 +33,18 @@ data = {
         "tn": 108462, "fp": 2215,
         "fn": 1797, "tp": 21738
     },
-    # Before/after held-out evaluation (from evaluate.py)
+    # Before/after held-out evaluation.
+    # From `python model/evaluate.py --n 500` on 2026-12-30. Baseline is
+    # phishing_model_cleaned_only.pkl, which had ZERO true negatives: it
+    # flagged all 500 legitimate domains, so its accuracy reflects class
+    # balance rather than discrimination. These are hand-copied — re-run
+    # evaluate.py and update them here if the model or features change.
     "evaluation": {
-        "old_accuracy": 47.0, "new_accuracy": 99.0,
-        "old_fp": 50, "new_fp": 0,
-        "old_recall": 94.0, "new_recall": 98.0
+        "old_accuracy": 49.7, "new_accuracy": 99.9,
+        "old_fp": 500, "new_fp": 0,
+        "old_recall": 99.4, "new_recall": 99.8,
+        "sample_size": 1000,
+        "baseline": "phishing_model_cleaned_only.pkl"
     },
     # Model info
     "model": {

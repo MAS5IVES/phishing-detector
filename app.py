@@ -169,7 +169,8 @@ fetch('/dashboard/data')
               <div class="barrow"><span class="tag2">After</span><div class="barwrap"><div class="new" style="width:${d.evaluation.new_recall}%"></div></div></div>
             </div>
           </div>
-          <div style="margin-top:14px;"><div class="highlight">False positives: ${d.evaluation.old_fp} → ${d.evaluation.new_fp} on 50 legit sites</div></div>
+          <div style="margin-top:14px;"><div class="highlight">False positives: ${d.evaluation.old_fp} → ${d.evaluation.new_fp} on 500 held-out legit sites</div></div>
+          <div style="margin-top:6px;"><div style="font-size:11px;color:#64748b;">Baseline flagged every legitimate domain (0 true negatives), so its accuracy reflects class balance, not discrimination.</div></div>
         </div>
       </div>
     `;
@@ -372,8 +373,15 @@ def dashboard_data():
             "recall": round(recall_score(y_test, y_pred)*100, 2),
             "f1": round(f1_score(y_test, y_pred)*100, 2)},
         "confusion": {"tn": int(tn), "fp": int(fp), "fn": int(fn), "tp": int(tp)},
-        "evaluation": {"old_accuracy": 47.0, "new_accuracy": 99.0,
-                       "old_fp": 50, "new_fp": 0, "old_recall": 94.0, "new_recall": 98.0},
+        # Hand-entered from `python model/evaluate.py --n 500` (2026-12-30).
+        # Not computed live — if evaluate.py is re-run, update these by hand.
+        # Baseline is phishing_model_cleaned_only.pkl, which had ZERO true
+        # negatives: it flagged all 500 legitimate domains, so its accuracy
+        # reflects class balance rather than discrimination.
+        "evaluation": {"old_accuracy": 49.7, "new_accuracy": 99.9,
+                       "old_fp": 500, "new_fp": 0,
+                       "old_recall": 99.4, "new_recall": 99.8,
+                       "sample_size": 1000},
         "model": {"algorithm": "Random Forest",
                   "type": "Supervised · Binary Classification",
                   "tuning": "RandomizedSearchCV",
