@@ -39,29 +39,60 @@ Confusion matrix: TN 108,462 · FP 2,215 · FN 1,797 · TP 21,738
 
 ### Out-of-distribution performance
 
-The figures above come from a stratified split of the training distribution. A second evaluation uses URLs from outside it — legitimate domains drawn from Tranco ranks 30,001+ (below the top 30,000 added to training) and phishing URLs from PhishTank. Scored through the same decision path `/predict` uses, on 50 per class:
+The figures above come from a stratified split of the training distribution. A second evaluation uses URLs from outside it — legitimate domains drawn from Tranco ranks 30,001+ (below the top 30,000 added to training) and phishing URLs from PhishTank — scored through the same decision path `/predict` uses. On 500 per class:
 
 | Metric | Value |
 |---|---|
-| Accuracy | 96.0% (95% CI 90.2–98.4%) |
+| Accuracy | 99.9% (95% CI 99.4–99.98%) |
 | Precision | 100% |
-| Recall | 92.0% |
-| False positives | 0 of 50 legitimate |
-| False negatives | 4 of 50 phishing |
+| Recall | 99.8% |
+| False positives | 0 of 500 legitimate |
+| False negatives | 1 of 500 phishing |
 
-Zero false positives with perfect precision is the result worth noting: the model does not cry wolf on legitimate sites it has never seen. The cost is 4 missed phishing URLs.
+### A bypass found by measuring, and closed
 
-Three caveats, all of which `model/evaluate.py` reports directly:
+Those numbers are what the system scores *after* a fix that this evaluation exposed.
 
-- **The confidence interval is wide** at 100 URLs. Prefer it to the point estimate, and raise `--n` (default 500 per class) for a tighter one.
-- **Three of the 50 legitimate URLs were cleared by the whitelist** without reaching the model. That matches production behaviour, but those true negatives are not the model's work.
-- **Scope.** This measures the URL decision path — whitelist, Random Forest, heuristic floor, 50% threshold. `--mode full` scores the deployed three-component ensemble against a running server, at the cost of needing every target page still live.
+`is_whitelisted()` originally matched on the registrable domain alone, so any URL resolving to a whitelisted entry was returned as Safe with score 0.0 and no analysis — including `docs.google.com/document/d/…`, `sites.google.com/view/…` and `dropbox.com/s/…`. Phishing hosted on legitimate infrastructure is one of the most common patterns in the wild precisely because it inherits the host's reputation.
+
+Running the evaluator against the real decision path made the cost visible: **the whitelist was clearing 48 of 500 PhishTank URLs outright — 48 of the system's 49 total false negatives** — while short-circuiting zero legitimate URLs over the same run, so it was providing no false-positive protection at all.
+
+The rule now clears only a genuinely bare URL: whitelisted registrable domain, subdomain empty or `www`, and no path, query, parameters or fragment. Identical sample, identical model, rule changed:
+
+| | Loose rule | Strict rule |
+|---|---|---|
+| Accuracy | 95.1% | 99.9% |
+| Recall | 90.2% | 99.8% |
+| False negatives | 49 | 1 |
+| False positives | 0 | 0 |
+| Whitelist bypasses | 48 | 0 |
+
+48 true positives recovered at no measurable cost.
+
+### Limits of these numbers
+
+- **The legitimate test URLs are all bare** — `https://www.{domain}`, no path or query — while the phishing URLs are mostly long with deep paths. Features such as `path_length`, `num_path_segments` and `url_length` key directly on that, so part of the 99.9% reflects a test set that is structurally easy to separate rather than detection skill alone. Real browsing is full of legitimate deep URLs, and that is where false positives would be expected to appear. A legitimate set sampled with realistic paths would be a more demanding test and is the clearest next step for this evaluation.
+- **Scope.** This measures the URL decision path — whitelist, Random Forest, heuristic floor, 50% threshold. `python model/evaluate.py --mode full` scores the deployed three-component ensemble against a running server, at the cost of needing every target page still live.
+- **Prefer the confidence interval** to the point estimate. `evaluate.py` reports a 95% Wilson interval with every accuracy figure; raise `--n` to tighten it.
 
 ### On the baseline comparison
 
-Earlier versions of this project reported a before/after improvement from 47% to 99% accuracy. **That comparison is no longer reproducible and should not be cited.** Every saved baseline model (`phishing_model_OLD.pkl`, `phishing_model_cleaned_only.pkl`) was trained on a feature set that predates a revision of `features.py` — they require `num_ampersands`, `subdomain_count` and `path_depth`, none of which `extract_features()` produces today. `evaluate.py` detects this and skips those models with an explanation rather than reporting a figure that cannot be checked.
+The baseline is `phishing_model_cleaned_only.pkl` — same architecture and features, trained on the Kaggle data alone with no Tranco legitimate domains. Regenerate it with `python model/train_cleaned_only.py`, which extracts features live so it always matches the current `features.py`.
 
-Re-running `python model/train_cleaned_only.py` regenerates the Kaggle-only baseline against the current feature set and restores a reproducible comparison. Until that is done, the out-of-distribution figures above stand on their own without a baseline.
+On the same 1000 held-out URLs:
+
+| Metric | Baseline | Current | Change |
+|---|---|---|---|
+| Accuracy | 49.7% | 99.9% | +50.2 |
+| Precision | 49.9% | 100% | +50.2 |
+| Recall | 99.4% | 99.8% | +0.4 |
+| False positives | 500 | 0 | −500 |
+
+**The accuracy row needs reading carefully.** The baseline flagged all 500 legitimate domains — zero true negatives. It had not learned a weak decision boundary; it had collapsed to predicting the positive class, which is why it scores near the 50% a coin flip would give on a balanced set. `evaluate.py` prints an explicit warning when it detects this.
+
+So the contribution of the 30,000 Tranco legitimate domains is **precision, not recall**: recall moved 0.4 points, while false positives went from every legitimate URL to none. That is the finding. A headline framed as a 50-point accuracy gain would overstate it.
+
+Note also that `phishing_model_OLD.pkl` can no longer be scored at all — it requires `num_ampersands` and `subdomain_count`, which the revised `features.py` no longer produces. Any figure previously published from it is a historical artifact; `evaluate.py` skips it with an explanation rather than reporting something uncheckable.
 
 A threshold sweep across 0.05–0.95 confirmed the default 0.50 cutoff is already near-optimal (best F1 0.9319 at 0.50), so it was left unchanged.
 

@@ -21,7 +21,9 @@ Everything except the demo dashboard talks to the Flask server at `http://127.0.
 Flask app with CORS enabled. On startup loads `model/phishing_model.pkl` and `model/feature_names.pkl` into globals (`model`, `feature_names`) — these are reused by every route that needs them, including the dashboard data route (no redundant reloading).
 
 ### Whitelist short-circuit
-`WHITELIST` — ~35 hardcoded major/regional domains (Google, Facebook, Microsoft, plus Malaysian/SEA sites like `maybank2u.com.my`, `shopee.com.my`, `apu.edu.my`). `is_whitelisted(url)` uses `tldextract` to get the registrable domain and checks membership. Both now live in `model/whitelist.py` rather than inline in `app.py`, so `evaluate.py` can exercise the same short-circuit instead of scoring URLs the API would never have passed to the model. If whitelisted, `/predict` returns an instant "Safe / Low / 0.0" result with `note: 'Whitelisted domain'`, skipping all analysis.
+`WHITELIST` — ~35 hardcoded major/regional domains (Google, Facebook, Microsoft, plus Malaysian/SEA sites like `maybank2u.com.my`, `shopee.com.my`, `apu.edu.my`). Both the list and `is_whitelisted(url)` now live in `model/whitelist.py` rather than inline in `app.py`, so `evaluate.py` exercises the same short-circuit instead of scoring URLs the API would never have passed to the model.
+
+`is_whitelisted()` clears a URL only when **all** of these hold: the registrable domain (via `tldextract`) is on the list, the subdomain is empty or `www`, and there is no path, query, parameter or fragment. The original rule matched the registrable domain alone, which cleared `docs.google.com/document/d/…`, `sites.google.com/view/…` and `dropbox.com/s/…` as Safe with score 0.0 and no analysis — phishing hosted on legitimate infrastructure, which inherits the host's reputation by design. Measured on 500 PhishTank URLs, the loose rule cleared 48 of them, 48 of the system's 49 total false negatives, while short-circuiting zero legitimate URLs over the same run. Tightening it recovered all 48 with no change to false positives. See §5. If whitelisted, `/predict` returns an instant "Safe / Low / 0.0" result with `note: 'Whitelisted domain'`, skipping all analysis.
 
 ### Heuristic override — `path_impersonation_override(features)`
 A conservative rule layered on top of the ML model. Fires **only** when three independent signals co-occur in the extracted URL features:
@@ -153,15 +155,33 @@ data/cleaned_dataset.csv (641,059 rows: url, type)
 
 **Dataset composition** (`dashboard_data.json`): raw 651,191 rows → 61 malformed removed, 10,071 duplicates removed → 641,059 cleaned rows; + 30,000 Tranco legit URLs → 671,059 total training rows. Class balance 66.78% safe / 33.22% malicious (≈2.01:1).
 
-**Out-of-distribution evaluation** (`evaluate.py --n 50`, run 2026-12-30): legitimate domains from Tranco ranks 30,001+ and PhishTank phishing URLs, scored through `app.py`'s URL decision path.
+**Out-of-distribution evaluation** (`evaluate.py --n 500`, run 2026-12-30): 500 legitimate domains from Tranco ranks 30,001+ and 500 PhishTank phishing URLs, scored through `app.py`'s URL decision path. Baseline is `phishing_model_cleaned_only.pkl`, retrained the same day so its features match the current `features.py`.
 
-- Accuracy **96.0%** (95% Wilson CI 90.2–98.4%), Precision **100%**, Recall **92.0%**, F1 **95.8%**
-- TN 50 · FP 0 · FN 4 · TP 46, on 100 URLs
-- 3 of the 50 legitimate URLs were short-circuited by the whitelist and never reached the model, so those true negatives are not attributable to the classifier
+| Metric | Baseline (Kaggle only) | Current (Kaggle + Tranco) |
+|---|---|---|
+| Accuracy | 0.4970 (CI 0.4661–0.5279) | **0.9990** (CI 0.9944–0.9998) |
+| Precision | 0.4985 | **1.0000** |
+| Recall | 0.9940 | **0.9980** |
+| F1 | 0.6640 | **0.9990** |
+| TN / FP / FN / TP | 0 / 500 / 3 / 497 | 500 / 0 / 1 / 499 |
 
-**The 47% → 99% before/after comparison is retired.** It is not reproducible against the current codebase. Every saved baseline (`phishing_model_OLD.pkl`, `phishing_model_cleaned_only.pkl`) requires `num_ampersands`, `subdomain_count` and — for the cleaned-only model — `path_depth`, none of which the revised `features.py` produces. Both models therefore predate the feature-set revision and cannot be scored against current features. The figure survives only in `dashboard_data.json`, where it was hardcoded by hand from a run whose model and feature state no longer exist.
+The baseline has **zero true negatives** — it flagged all 500 legitimate domains. It had not learned a weak boundary; it collapsed to the positive class, which is why it sits near the 50% a coin flip gives on a balanced set. `evaluate.py` emits an explicit warning on this condition.
 
-Restoring a reproducible comparison requires re-running `train_cleaned_only.py`, which extracts features live and so regenerates the Kaggle-only baseline against today's 38 features. Until then the out-of-distribution figures stand without a baseline.
+So the Tranco legitimate data bought **precision, not recall**: recall moved +0.004, while false positives went 500 → 0. Framing it as a 50-point accuracy gain would overstate it.
+
+**Whitelist fix, measured.** The figures above are post-fix. Same sample, same model, only the whitelist rule changed:
+
+| | Loose rule | Strict rule |
+|---|---|---|
+| Accuracy | 0.9510 | 0.9990 |
+| Recall | 0.9020 | 0.9980 |
+| FN | 49 | 1 |
+| FP | 0 | 0 |
+| Whitelist bypasses | 48 | 0 |
+
+**Known limit of this evaluation.** Every legitimate test URL is `https://www.{domain}` — bare, no path or query — while the phishing URLs are mostly long with deep paths. `path_length`, `num_path_segments` and `url_length` key on exactly that, so part of the 0.999 reflects a structurally separable test set rather than detection skill alone. Legitimate deep URLs are where false positives would be expected; sampling the legitimate set with realistic paths is the clearest next step.
+
+**Retired:** the 47% → 99% figure still hardcoded in `dashboard_data.json` came from a run whose model and feature state no longer exist and is not reproducible. `phishing_model_OLD.pkl` cannot be scored against current features at all.
 
 **Threshold sweep** (`data/threshold_analysis.csv`, 19 thresholds 0.05–0.95): best F1 (0.9319) at the **default 0.50** threshold; accuracy peaks slightly higher (0.9763) at 0.55. The default 0.5 cutoff is essentially already optimal — no change was warranted.
 
@@ -174,6 +194,9 @@ Restoring a reproducible comparison requires re-running `train_cleaned_only.py`,
 - `features.py`'s `extract_features()` returns **38** feature keys by direct count, but `dashboard_data.json` (and its `num_features` field) says **35**. The dashboard number is a manually-curated value that wasn't updated when features were added — `app.py`'s live `/dashboard/data` route computes `num_features` from `len(feature_names)` instead, so the served dashboard is accurate even though the static JSON isn't.
 - `build_dashboard_data.py` produces a **hardcoded** snapshot (`data/dashboard_data.json`) that is no longer what `/dashboard` actually serves — the Flask route now recomputes metrics live via `/dashboard/data`. The static JSON file and its generator script are effectively vestigial now.
 - Several legacy model/feature-name `.pkl` pairs exist (`_OLD`, `_v2`, `_cleaned_only`, `_prefeatures`) from earlier iterations; only `phishing_model.pkl` / `feature_names.pkl` (no suffix) are current production.
-- **Open, and the most consequential one:** no saved baseline model can be scored against the current feature set, so the project currently has no reproducible before/after comparison. `dashboard_data.json`'s `evaluation` block (47% → 99%) is a hardcoded record of a run that cannot be repeated. Fix: re-run `train_cleaned_only.py`, then `evaluate.py`.
+- **Fixed 2026-12-30:** `is_whitelisted()` matched the registrable domain alone, clearing any phishing URL hosted on a whitelisted domain without analysis — 48 of 500 PhishTank URLs, and 48 of 49 total false negatives. Now requires a bare URL (no subdomain beyond `www`, no path, query or fragment). See §2 and §5.
+- **Fixed 2026-12-30:** `phishing_model_cleaned_only.pkl` retrained against the current feature set, restoring a reproducible baseline comparison. `phishing_model_OLD.pkl` remains unscoreable and is skipped by `evaluate.py`.
+- **Open:** `dashboard_data.json` still hardcodes the retired 47% → 99% figures, and `build_dashboard_data.py` would rewrite them from its own hardcoded dict. Neither reflects any reproducible run.
+- **Open:** the legitimate half of the held-out evaluation consists entirely of bare `https://www.{domain}` URLs, which is structurally easy to separate from deep phishing paths. Current accuracy figures should be read with that in mind.
 - **Fixed, worth recording:** the previous `evaluate.py` evaluated the path-impersonation heuristic against `X_test[feature_names]` — the model's own feature subset — rather than the full feature dict. `phishing_model_OLD.pkl`'s `feature_names` does not contain `brand_in_path`, `suspicious_path_keywords` or `embedded_domain_in_path`, so for the baseline model the three `.get(..., 0)` calls all returned 0 and the heuristic could never fire. The "both models through the same heuristic" comparison was therefore only ever applying it to the current model. The rule is now evaluated against the full feature dict, as `app.py` does.
 - `demo_dashboard.py` and `app.py`'s `/dashboard` + `/dashboard/data` routes compute the same metrics from the same model and CSVs, using the same `random_state=42, test_size=0.2, stratify=y` split. The logic is duplicated in two places rather than shared, so a change to how metrics are derived has to be made twice.
