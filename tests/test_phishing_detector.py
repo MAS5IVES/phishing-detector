@@ -6,8 +6,9 @@ Run from the project root with:
 
 Covers four subsystems:
   1. Feature extraction        (model/features.py :: extract_features)
-  2. Whitelist + heuristics    (app.py :: is_whitelisted,
-                                path_impersonation_override, ensemble_decision)
+  2. Whitelist + heuristics    (model/whitelist.py :: is_whitelisted;
+                                app.py :: path_impersonation_override,
+                                ensemble_decision)
   3. HTML content analyser     (model/html_analyzer.py :: analyze_html, mocked fetch)
   4. Visual brand analyser     (model/visual_analyzer.py :: hashing + load,
                                 plus one skippable live Selenium integration test)
@@ -31,14 +32,14 @@ sys.path.insert(0, os.path.join(ROOT, "model"))
 
 from features import extract_features                      # noqa: E402
 from html_analyzer import analyze_html                     # noqa: E402
+from whitelist import is_whitelisted                       # noqa: E402
 import visual_analyzer                                     # noqa: E402
 
 # app.py loads the model at import time, which is heavy and needs the .pkl
 # files. Import the pure functions defensively so the suite still collects
 # even if the model artifacts are absent on the machine running the tests.
 try:
-    from app import (is_whitelisted, path_impersonation_override,
-                     ensemble_decision)
+    from app import (path_impersonation_override, ensemble_decision)
     APP_IMPORTED = True
 except Exception:  # pragma: no cover
     APP_IMPORTED = False
@@ -92,26 +93,81 @@ class TestFeatureExtraction:
 
 # ======================================================================
 # 2. WHITELIST  —  is_whitelisted()
+#
+# The whitelist clears a URL with NO analysis at all, so anything it
+# accepts is, by definition, undetectable by the rest of the system.
+# It must therefore accept only a bare front-door URL.
+#
+# Two assertions in this class were inverted on 2026-12-30. They
+# previously required mail.google.com and maybank2u.com.my/login to be
+# whitelisted, which is the registrable-domain-only behaviour that let
+# 48 of 500 PhishTank URLs through unexamined — 48 of the system's 49
+# false negatives at the time. The tests encoded the bug. See the
+# whitelist bypass section in README.md.
+#
+# Imported from model/whitelist.py directly rather than through app.py,
+# so these run without the trained model present.
 # ======================================================================
-@app_required
 class TestWhitelist:
 
+    # ── Accepted: bare front-door URLs ────────────────────────────────
     def test_whitelisted_domain_true(self):
         assert is_whitelisted("https://www.google.com") is True
 
-    def test_regional_whitelisted_true(self):
-        assert is_whitelisted("https://www.maybank2u.com.my/login") is True
+    def test_whitelisted_without_www_true(self):
+        assert is_whitelisted("https://google.com") is True
 
+    def test_trailing_slash_still_true(self):
+        assert is_whitelisted("https://www.google.com/") is True
+
+    def test_regional_bare_domain_true(self):
+        assert is_whitelisted("https://www.maybank2u.com.my") is True
+
+    # ── Rejected: not on the list ─────────────────────────────────────
     def test_non_whitelisted_false(self):
         assert is_whitelisted("http://random-phish-site.xyz") is False
-
-    def test_subdomain_of_whitelisted_true(self):
-        # tldextract reduces to the registrable domain
-        assert is_whitelisted("https://mail.google.com") is True
 
     def test_lookalike_not_whitelisted(self):
         # google.com.evil.com registers as evil.com -> must NOT be trusted
         assert is_whitelisted("http://google.com.evil.com") is False
+
+    # ── Rejected: the bypass. Regression tests, do not relax. ─────────
+    def test_path_on_whitelisted_domain_false(self):
+        # Previously True. A path under a trusted domain is exactly where
+        # phishing-on-legitimate-infrastructure lives.
+        assert is_whitelisted("https://www.maybank2u.com.my/login") is False
+
+    def test_arbitrary_subdomain_false(self):
+        # Previously True, on the grounds that tldextract reduces to the
+        # registrable domain. That reduction is what made the bypass work.
+        assert is_whitelisted("https://mail.google.com") is False
+
+    def test_google_docs_hosted_phish_false(self):
+        assert is_whitelisted(
+            "https://docs.google.com/document/d/1AbCdEf/view") is False
+
+    def test_google_sites_hosted_phish_false(self):
+        assert is_whitelisted(
+            "https://sites.google.com/view/secure-account-verify") is False
+
+    def test_dropbox_hosted_phish_false(self):
+        assert is_whitelisted(
+            "https://www.dropbox.com/s/x7y9/invoice-login.html") is False
+
+    def test_query_string_false(self):
+        assert is_whitelisted("https://www.google.com/?redirect=evil.tk") is False
+
+    def test_fragment_false(self):
+        assert is_whitelisted("https://www.google.com/#/login/verify") is False
+
+    @pytest.mark.parametrize("url", [
+        "https://accounts.google.com/signin",
+        "https://drive.google.com/file/d/abc/view",
+        "https://outlook.com/owa/login.php",
+        "https://www.facebook.com/login/identify?ctx=recover",
+    ])
+    def test_known_bypass_shapes_all_rejected(self, url):
+        assert is_whitelisted(url) is False
 
 
 # ======================================================================
