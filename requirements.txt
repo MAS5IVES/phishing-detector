@@ -1,0 +1,29 @@
+# Web backend
+flask
+flask-cors
+
+# ML / data
+scikit-learn
+pandas
+numpy
+joblib
+
+# URL parsing
+tldextract
+
+# HTML analysis
+requests
+beautifulsoup4
+
+# Visual analysis
+selenium
+webdriver-manager
+Pillow
+imagehash
+
+# Visualisation (EDA / evaluation charts)
+matplotlib
+seaborn
+
+# Testing
+pytest

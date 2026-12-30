@@ -1,0 +1,209 @@
+# Phishing Detector
+
+A phishing-website detector combining machine learning, live HTML inspection, and visual brand-impersonation analysis — delivered as a Flask API with a Chrome extension front-end.
+
+Built as a university project.
+
+---
+
+## Overview
+
+The system scores a URL through three independent components and combines them into a single weighted verdict:
+
+| Component | Weight | What it does |
+|---|---|---|
+| **URL analysis** | 0.5 | Random Forest classifier over 38 features derived from the URL string alone — no network calls |
+| **HTML analysis** | 0.3 | Fetches the live page and scores structural phishing signals (external form actions, hidden iframes, password fields on HTTP, obfuscated JS) |
+| **Visual analysis** | 0.2 | Headless-Chrome screenshot, perceptual hash, compared against real brand homepages to catch visual impersonation |
+
+Final score thresholds: **≥60** → Phishing (High), **≥35** → Suspicious (Medium), otherwise Safe (Low).
+
+On top of the model sits a conservative **path-impersonation override** that fires only when three signals co-occur — a brand name in the URL path, two or more phishing-kit keywords, and an embedded domain in the path. When triggered it floors the URL score at 85 rather than forcing 100, keeping the verdict honest about being heuristic.
+
+A hardcoded whitelist of ~35 major and regional domains (including Malaysian/SEA sites such as `maybank2u.com.my`, `shopee.com.my`, `apu.edu.my`) short-circuits analysis entirely for known-good hosts.
+
+---
+
+## Results
+
+Evaluated on a held-out 20% stratified split of the combined dataset (134,212 URLs):
+
+| Metric | Score |
+|---|---|
+| Accuracy | 97.01% |
+| Precision | 90.75% |
+| Recall | 92.36% |
+| F1 | 91.55% |
+
+Confusion matrix: TN 108,462 · FP 2,215 · FN 1,797 · TP 21,738
+
+**Before/after comparison** on 100 URLs never used in training (50 legitimate sampled from Tranco ranks 30,001–60,000, 50 phishing from PhishTank):
+
+| | Before | After |
+|---|---|---|
+| Accuracy | 47.0% | 99.0% |
+| Recall | 94.0% | 98.0% |
+| False positives | 50 | 0 |
+
+The gain came from adding 30,000 Tranco legitimate domains to training plus the path-impersonation heuristic. A threshold sweep across 0.05–0.95 confirmed the default 0.50 cutoff is already near-optimal (best F1 0.9319 at 0.50).
+
+**Model**: Random Forest, tuned with `RandomizedSearchCV`, `class_weight='balanced'` to handle the ≈2:1 class imbalance.
+
+---
+
+## Project structure
+
+```
+.
+├── app.py                      Flask API + live model dashboard
+├── requirements.txt
+├── pytest.ini
+├── model/
+│   ├── features.py             extract_features() — 38 URL features
+│   ├── html_analyzer.py        analyze_html() — live page scoring
+│   ├── visual_analyzer.py      analyze_visual() — perceptual-hash brand check
+│   ├── brand_hashes.pkl        precomputed hashes of 8 brand homepages
+│   ├── preprocess.py           raw dataset cleaning + EDA charts
+│   ├── add_legit_data.py       appends Tranco legitimate domains
+│   ├── featurize_dataset.py    runs feature extraction over the dataset
+│   ├── featurize_tranco.py     same, for Tranco domains
+│   ├── train.py                production training path
+│   ├── train_from_features.py  trains from pre-featurized CSVs (faster)
+│   ├── train_cleaned_only.py   baseline without Tranco data
+│   ├── evaluate.py             before/after held-out comparison
+│   ├── save_metrics.py         writes data/metrics.json
+│   ├── confusion_matrix.py     confusion matrix + heatmap
+│   ├── threshold_optimization.py
+│   ├── overfitting_check.py    train/test gap + 5-fold CV
+│   ├── analyze_features.py     importances, FP/FN profiling, correlation
+│   └── label_consistency_check.py, check_tranco.py, preprocess_tranco.py
+├── extension/                  Chrome extension (Manifest V3)
+│   ├── manifest.json
+│   ├── background.js           auto-scan + toolbar badge
+│   ├── content.js              in-page warning banner
+│   ├── popup.html / popup.js / styles.css
+│   └── report.html / report.js Reports & History page
+├── tests/
+│   └── test_phishing_detector.py
+├── test_samples/               synthetic phishing pages for manual testing
+└── data/                       datasets and generated charts (not in git)
+```
+
+---
+
+## Setup
+
+### 1. Install dependencies
+
+```bash
+git clone https://github.com/MAS5IVES/phishing-detector.git
+cd phishing-detector
+python -m venv venv
+venv\Scripts\activate        # Windows
+# source venv/bin/activate   # macOS/Linux
+pip install -r requirements.txt
+```
+
+Visual analysis needs Chrome installed — `webdriver-manager` handles the driver automatically.
+
+### 2. Get the datasets
+
+Datasets are not tracked in git (they total ~250 MB). Download them into `data/`:
+
+| File | Source |
+|---|---|
+| `malicious_phish.csv` | [Malicious URLs dataset (Kaggle)](https://www.kaggle.com/datasets/sid321axn/malicious-urls-dataset) |
+| `tranco_top.csv` | [Tranco list](https://tranco-list.eu/) |
+| `verified_online.csv` | [PhishTank](https://phishtank.org/developer_info.php) |
+
+### 3. Build the data pipeline
+
+Run in order from the project root:
+
+```bash
+python model/preprocess.py            # → data/cleaned_dataset.csv + EDA charts
+python model/add_legit_data.py        # → data/combined_dataset.csv
+python model/featurize_dataset.py     # → data/featurized_dataset.csv
+python model/featurize_tranco.py      # → data/featurized_tranco.csv
+```
+
+### 4. Train the model
+
+```bash
+python model/train.py                 # → model/phishing_model.pkl + feature_names.pkl
+```
+
+Trained models are not tracked in git (234–500 MB each, over GitHub's 100 MB file limit). Training takes a while — `RandomizedSearchCV` runs 10 candidates with 3-fold CV over ~671k rows.
+
+### 5. Run the server
+
+```bash
+python app.py
+```
+
+Serves on `http://127.0.0.1:5000`.
+
+### 6. Load the extension
+
+1. Open `chrome://extensions`
+2. Enable **Developer mode**
+3. **Load unpacked** → select the `extension/` folder
+
+The extension has no functionality without the Flask server running locally.
+
+---
+
+## API
+
+| Route | Method | Purpose |
+|---|---|---|
+| `/` | GET | Health check |
+| `/predict` | POST | Body `{"url": "...", "mode": "full"\|"url_only"}`. `url_only` returns the fast ML score; `full` runs all three components and returns the ensemble breakdown |
+| `/dashboard` | GET | Model performance dashboard |
+| `/dashboard/data` | GET | Recomputes metrics live and returns them as JSON |
+| `/static/<filename>` | GET | Serves generated chart PNGs |
+
+```bash
+curl -X POST http://127.0.0.1:5000/predict \
+  -H "Content-Type: application/json" \
+  -d '{"url": "http://example.com/login", "mode": "url_only"}'
+```
+
+---
+
+## Extension features
+
+- **Auto-scan** — badges every tab as you browse: red `!` (≥60%), amber `?` (≥35%), green `✓` (safe). Toggleable.
+- **Warning banner** — injected into pages scoring ≥60%, with "Leave this site" and "Dismiss".
+- **Manual scan** — scan the current tab or paste a URL; shows a gauge, per-component score bars, and the triggered indicators.
+- **History** — last 50 scans in `chrome.storage.local`, exportable as CSV.
+- **Reports page** — summary stats plus a formal threat report card for every phishing verdict.
+
+---
+
+## Testing
+
+```bash
+pytest                      # unit tests
+pytest -m integration       # live tests needing a real browser and network
+```
+
+Integration tests are deselected by default via `pytest.ini`.
+
+`test_samples/` holds two hand-crafted synthetic phishing pages (`fake_login.html`, `fake_payment.html`) built to trip nearly every rule in the HTML analyzer. They are synthetic, not captured real-world samples.
+
+---
+
+## Known limitations
+
+- `extract_features()` returns 38 features, but the static `data/dashboard_data.json` reports 35 — a stale manually-curated value. The live `/dashboard/data` route computes it from `len(feature_names)`, so the served dashboard is correct.
+- `build_dashboard_data.py` writes a hardcoded snapshot that the Flask route no longer uses; it and `data/dashboard_data.json` are effectively vestigial.
+- `html_analyzer.py` fetches with `verify=False`, which is deliberate for inspecting suspicious hosts but means certificate validity is not itself a signal.
+- Visual analysis compares against only 8 brand homepages, so impersonation of anything outside that set is invisible to that component.
+- The whitelist is hardcoded rather than configurable.
+
+---
+
+## Disclaimer
+
+This is an academic project, not a production security tool. Verdicts are probabilistic and should not be relied on as the sole basis for deciding whether a site is safe.
